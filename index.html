@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="The Open Path: a tiny platformer about escaping a flowerless walled garden."
+    />
+    <title>The Open Path</title>
+  </head>
+  <body>
+    <main class="game-shell">
+      <div
+        id="game"
+        role="application"
+        aria-label="The Open Path playable opening scene"
+        aria-describedby="controls"
+      ></div>
+      <p id="controls" class="controls">
+        <span>Move <kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd></span>
+        <span>Jump <kbd>W</kbd>, <kbd>↑</kbd>, or <kbd>Space</kbd></span>
+        <span>Inspect <kbd>E</kbd></span>
+      </p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

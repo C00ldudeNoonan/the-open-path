@@ -1,0 +1,94 @@
+:root {
+  color: #e9e4c8;
+  background: #0d1515;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 30%, #243532 0, #111d1c 44%, #09100f 100%);
+}
+
+.game-shell {
+  width: min(100vw, 1024px);
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 16px;
+}
+
+#game {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  display: grid;
+  place-items: center;
+  background: #141c1b;
+  border: 1px solid #53605a;
+  box-shadow:
+    0 0 0 5px #1b2725,
+    0 0 0 6px #738075,
+    0 24px 70px rgb(0 0 0 / 55%);
+}
+
+#game canvas {
+  width: 100% !important;
+  height: 100% !important;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  margin: 0;
+  color: #aeb9ae;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.controls span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+kbd {
+  min-width: 19px;
+  padding: 2px 5px;
+  color: #e9e4c8;
+  background: #263330;
+  border: 1px solid #53605a;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  font: inherit;
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .game-shell {
+    padding: 8px;
+    gap: 10px;
+  }
+
+  .controls {
+    font-size: 10px;
+  }
+}
