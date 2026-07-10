@@ -1,5 +1,10 @@
 import Phaser from "phaser";
+import { EnemyEncounterSystem } from "../combat/EnemyEncounterSystem";
+import { ensureCourierTextures } from "../entities/courierTextures";
+import { LevelFeatureSystem } from "../exploration/LevelFeatureSystem";
+import type { RelicDefinition } from "../exploration/relicData";
 import { palette } from "../palette";
+import { PixelText } from "../ui/PixelText";
 
 const WORLD_WIDTH = 960;
 const FLOOR_Y = 140;
@@ -23,28 +28,55 @@ export class GardenScene extends Phaser.Scene {
     up: Phaser.Input.Keyboard.Key;
     jump: Phaser.Input.Keyboard.Key;
     interact: Phaser.Input.Keyboard.Key;
+    pause: Phaser.Input.Keyboard.Key;
+    escape: Phaser.Input.Keyboard.Key;
+    restart: Phaser.Input.Keyboard.Key;
+    continue: Phaser.Input.Keyboard.Key;
   };
   private colliders: Phaser.GameObjects.Rectangle[] = [];
+  private platforms: Phaser.GameObjects.Rectangle[] = [];
   private routeLights: Phaser.GameObjects.Rectangle[] = [];
   private noticePanel!: Phaser.GameObjects.Rectangle;
-  private noticeText!: Phaser.GameObjects.Text;
+  private noticeText!: PixelText;
   private noticeUntil = 0;
-  private objectiveText!: Phaser.GameObjects.Text;
+  private objectiveText!: PixelText;
+  private promptPanel!: Phaser.GameObjects.Rectangle;
+  private interactionPrompt!: PixelText;
+  private pauseOverlay!: Phaser.GameObjects.Rectangle;
+  private pauseText!: PixelText;
   private openSpec!: Phaser.GameObjects.Rectangle;
   private gateCollider!: Phaser.GameObjects.Rectangle;
   private questState: QuestState = "inspectRoute";
   private chapterComplete = false;
   private lastGroundedAt = -1000;
   private jumpQueuedAt = -1000;
+  private jumpStartedAt = -1000;
   private lastStepFrame = 0;
   private gateRattleUntil = 0;
   private gateBars!: Phaser.GameObjects.Container;
+  private isPaused = false;
+  private encounters!: EnemyEncounterSystem;
+  private features!: LevelFeatureSystem;
+  private relicLabel!: PixelText;
+  private checkpointX = 48;
 
   constructor() {
     super("garden");
   }
 
   create(): void {
+    this.colliders = [];
+    this.platforms = [];
+    this.routeLights = [];
+    this.questState = "inspectRoute";
+    this.chapterComplete = false;
+    this.noticeUntil = 0;
+    this.lastGroundedAt = -1000;
+    this.jumpQueuedAt = -1000;
+    this.jumpStartedAt = -1000;
+    this.gateRattleUntil = 0;
+    this.isPaused = false;
+    this.checkpointX = 48;
     this.createTextures();
     this.drawWorld();
     this.createCollision();
@@ -54,6 +86,8 @@ export class GardenScene extends Phaser.Scene {
     this.createPlayer();
     this.createCompanion();
     this.createInput();
+    this.createFeatures();
+    this.createEncounters();
     this.createHud();
 
     this.physics.world.setBounds(0, 0, WORLD_WIDTH, 160);
@@ -68,14 +102,22 @@ export class GardenScene extends Phaser.Scene {
   }
 
   update(time: number): void {
+    if (this.isPaused) {
+      return;
+    }
+
     this.updateMovement(time);
+    this.features.update(time);
+    this.encounters.update(time);
     this.updateCompanion(time);
     this.updateRouteLights(time);
     this.updateOpenSpec(time);
     this.updateGateRattle(time);
+    this.updateCheckpoints();
     this.updateChapterCompletion();
+    this.updateInteractionPrompt();
 
-    if (this.noticeUntil > 0 && time > this.noticeUntil) {
+    if (this.noticeUntil > 0 && performance.now() > this.noticeUntil) {
       this.noticePanel.setVisible(false);
       this.noticeText.setVisible(false);
       this.noticeUntil = 0;
@@ -83,51 +125,7 @@ export class GardenScene extends Phaser.Scene {
   }
 
   private createTextures(): void {
-    const graphics = this.add.graphics().setVisible(false);
-
-    this.drawCourierTexture(graphics, false);
-    graphics.generateTexture("courier-idle", 14, 16);
-    graphics.clear();
-    this.drawCourierTexture(graphics, true);
-    graphics.generateTexture("courier-step", 14, 16);
-    graphics.clear();
-
-    graphics.fillStyle(palette.context);
-    graphics.fillRect(2, 2, 6, 6);
-    graphics.fillStyle(palette.contextLight);
-    graphics.fillRect(3, 3, 2, 2);
-    graphics.fillStyle(palette.ink);
-    graphics.fillRect(7, 4, 2, 2);
-    graphics.fillStyle(palette.pipeLight);
-    graphics.fillRect(0, 4, 2, 2);
-    graphics.generateTexture("companion", 10, 10);
-    graphics.destroy();
-  }
-
-  private drawCourierTexture(
-    graphics: Phaser.GameObjects.Graphics,
-    stepping: boolean,
-  ): void {
-    graphics.fillStyle(palette.courierDark);
-    graphics.fillRect(4, 1, 6, 2);
-    graphics.fillRect(2, 4, 10, 9);
-    graphics.fillRect(4, 2, 6, 13);
-    graphics.fillStyle(palette.courier);
-    graphics.fillRect(4, 2, 6, 2);
-    graphics.fillRect(3, 4, 8, 8);
-    graphics.fillRect(5, 12, 4, 2);
-    graphics.fillStyle(palette.courierLight);
-    graphics.fillRect(4, 4, 3, 3);
-    graphics.fillStyle(palette.ink);
-    graphics.fillRect(9, 5, 2, 2);
-    graphics.fillStyle(palette.courierDark);
-    if (stepping) {
-      graphics.fillRect(2, 14, 4, 2);
-      graphics.fillRect(9, 13, 4, 2);
-    } else {
-      graphics.fillRect(3, 14, 3, 2);
-      graphics.fillRect(8, 14, 3, 2);
-    }
+    ensureCourierTextures(this);
   }
 
   private drawWorld(): void {
@@ -136,7 +134,7 @@ export class GardenScene extends Phaser.Scene {
     world.fillRect(0, 0, WORLD_WIDTH, 160);
 
     for (let band = 0; band < 4; band += 1) {
-      world.fillStyle(band % 2 === 0 ? palette.haze : palette.sky, 0.22);
+      world.fillStyle(band % 2 === 0 ? palette.haze : palette.sky, 0.1);
       world.fillRect(0, 10 + band * 18, WORLD_WIDTH, 9);
     }
 
@@ -150,7 +148,7 @@ export class GardenScene extends Phaser.Scene {
 
     for (let y = 38; y < 94; y += 12) {
       for (let x = y % 24 === 0 ? 0 : 12; x < GATE_X; x += 24) {
-        world.lineStyle(1, palette.stoneDark, 0.35);
+        world.lineStyle(1, palette.stoneDark, 0.58);
         world.strokeRect(x, y, 24, 12);
       }
     }
@@ -200,32 +198,20 @@ export class GardenScene extends Phaser.Scene {
     world.fillStyle(palette.wildGrass);
     world.fillRect(GATE_X + 14, FLOOR_Y, WORLD_WIDTH - GATE_X - 14, 5);
 
-    this.add
-      .text(461, 46, "APPROVED ROUTE", {
-        fontFamily: "monospace",
-        fontSize: "6px",
-        color: "#17221f",
-      })
-      .setOrigin(0.5)
-      .setAlpha(0.68);
+    new PixelText(this, 461, 47, "APPROVED ROUTE", {
+      color: palette.ink,
+      align: "center",
+    }).setAlpha(0.86);
 
-    this.add
-      .text(505, 119, "E  INSPECT", {
-        fontFamily: "monospace",
-        fontSize: "5px",
-        color: "#ffc857",
-      })
-      .setOrigin(0.5)
-      .setAlpha(0.76);
+    new PixelText(this, 505, 119, "TERMINAL", {
+      color: palette.warning,
+      align: "center",
+    }).setAlpha(0.88);
 
-    this.add
-      .text(788, 106, "NO EXIT", {
-        fontFamily: "monospace",
-        fontSize: "6px",
-        color: "#17221f",
-      })
-      .setOrigin(0.5)
-      .setAlpha(0.72);
+    new PixelText(this, 788, 106, "NO EXIT", {
+      color: palette.ink,
+      align: "center",
+    }).setAlpha(0.86);
   }
 
   private drawWildflowers(graphics: Phaser.GameObjects.Graphics): void {
@@ -290,9 +276,16 @@ export class GardenScene extends Phaser.Scene {
 
   private createCollision(): void {
     this.addColliderRect(WORLD_WIDTH / 2, 150, WORLD_WIDTH, 20);
-    this.addColliderRect(244, 124, 68, 9);
-    this.addColliderRect(512, 124, 42, 16);
     this.gateCollider = this.addColliderRect(GATE_X, 83, 15, 114);
+
+    this.addPlatform(135, 111, 58);
+    this.addPlatform(205, 82, 50);
+    this.addPlatform(365, 112, 58);
+    this.addPlatform(430, 85, 50);
+    this.addPlatform(496, 59, 52);
+    this.addPlatform(610, 112, 58);
+    this.addPlatform(676, 84, 54);
+    this.addPlatform(742, 59, 52);
   }
 
   private addColliderRect(
@@ -307,6 +300,24 @@ export class GardenScene extends Phaser.Scene {
     this.physics.add.existing(rectangle, true);
     this.colliders.push(rectangle);
     return rectangle;
+  }
+
+  private addPlatform(x: number, y: number, width: number): void {
+    this.add
+      .rectangle(x, y + 3, width + 4, 8, palette.deepInk, 0.72)
+      .setDepth(5);
+    const platform = this.add
+      .rectangle(x, y, width, 5, palette.stoneDark)
+      .setStrokeStyle(1, palette.stoneLight)
+      .setDepth(6);
+    this.add
+      .rectangle(x - width / 2 + 7, y + 7, 3, 9, palette.pipe)
+      .setDepth(5);
+    this.add
+      .rectangle(x + width / 2 - 7, y + 7, 3, 9, palette.pipe)
+      .setDepth(5);
+    this.physics.add.existing(platform, true);
+    this.platforms.push(platform);
   }
 
   private createRouteLights(): void {
@@ -374,10 +385,89 @@ export class GardenScene extends Phaser.Scene {
     for (const collider of this.colliders) {
       this.physics.add.collider(this.player, collider);
     }
+    for (const platform of this.platforms) {
+      this.physics.add.collider(
+        this.player,
+        platform,
+        undefined,
+        () => {
+          const playerBody = this.player.body as Phaser.Physics.Arcade.Body;
+          const platformBody = platform.body as Phaser.Physics.Arcade.StaticBody;
+          return playerBody.velocity.y >= 0 && playerBody.bottom <= platformBody.top + 8;
+        },
+      );
+    }
   }
 
   private createCompanion(): void {
     this.companion = this.add.sprite(32, 112, "companion").setDepth(21);
+  }
+
+  private createFeatures(): void {
+    this.features = new LevelFeatureSystem(
+      this,
+      this.player,
+      3,
+      (relic, count, total) => this.collectRelic(relic, count, total),
+      (label) => this.hitHazard(label),
+    );
+    this.features
+      .spawnRelic({ id: "portable-seed", x: 135, y: 95 })
+      .spawnRelic({ id: "public-schema", x: 496, y: 43 })
+      .spawnRelic({ id: "lineage-petal", x: 742, y: 43 })
+      .spawnHazard({
+        kind: "thorns",
+        label: "CURATED THORNS",
+        x: 294,
+        y: 134,
+        width: 36,
+        height: 12,
+      })
+      .spawnHazard({
+        kind: "arc",
+        label: "INSPECTION BEAM",
+        x: 568,
+        y: 111,
+        width: 12,
+        height: 58,
+        period: 1650,
+        activeRatio: 0.56,
+        phase: 360,
+      })
+      .spawnHazard({
+        kind: "thorns",
+        label: "LOCK-IN BRIARS",
+        x: 782,
+        y: 134,
+        width: 34,
+        height: 12,
+      });
+  }
+
+  private createEncounters(): void {
+    this.encounters = new EnemyEncounterSystem(
+      this,
+      this.player,
+      this.colliders,
+      "garden",
+    );
+    this.encounters
+      .spawn({
+        key: "garden-null-1",
+        enemyId: "null-sprout",
+        x: 350,
+        minX: 318,
+        maxX: 405,
+        speed: 18,
+      })
+      .spawn({
+        key: "garden-toll-1",
+        enemyId: "toll-hound",
+        x: 650,
+        minX: 600,
+        maxX: 730,
+        speed: 27,
+      });
   }
 
   private createInput(): void {
@@ -393,6 +483,10 @@ export class GardenScene extends Phaser.Scene {
       up: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W),
       jump: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
       interact: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E),
+      pause: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P),
+      escape: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC),
+      restart: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R),
+      continue: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER),
     };
 
     const queueJump = () => {
@@ -406,64 +500,88 @@ export class GardenScene extends Phaser.Scene {
     this.cursors.right.on("down", () => this.nudgeMovement(1));
     this.keys.right.on("down", () => this.nudgeMovement(1));
     this.keys.interact.on("down", () => this.handleInteraction());
+    this.keys.pause.on("down", () => this.togglePause());
+    this.keys.escape.on("down", () => this.togglePause());
+    this.keys.restart.on("down", () => this.restartChapter());
+    this.keys.continue.on("down", () => this.continueCampaign());
   }
 
   private createHud(): void {
     this.add
-      .rectangle(120, 9, 240, 18, palette.deepInk, 0.93)
+      .rectangle(120, 11, 240, 22, palette.deepInk, 0.96)
       .setScrollFactor(0)
       .setDepth(100);
-    this.add
-      .text(6, 4, "THE TOLL GARDEN", {
-        fontFamily: "monospace",
-        fontSize: "7px",
-        color: "#e9e4c8",
-      })
+    new PixelText(this, 6, 3, "THE TOLL GARDEN", {
+      color: 0xe9e4c8,
+    })
       .setScrollFactor(0)
       .setDepth(101);
-    this.add
-      .text(234, 4, "FLOWERS 00", {
-        fontFamily: "monospace",
-        fontSize: "7px",
-        color: "#aeb9ae",
-      })
-      .setOrigin(1, 0)
+    this.relicLabel = new PixelText(this, 234, 3, "RELICS 0/3", {
+      color: 0xc2c9ba,
+      align: "right",
+    })
       .setScrollFactor(0)
       .setDepth(101);
-    this.add
-      .text(6, 13, "CONTEXT: UNAVAILABLE", {
-        fontFamily: "monospace",
-        fontSize: "5px",
-        color: "#66c4bc",
-      })
+    new PixelText(this, 6, 13, "CONTEXT: UNAVAILABLE", {
+      color: palette.context,
+    })
       .setScrollFactor(0)
       .setDepth(101);
-    this.objectiveText = this.add
-      .text(234, 13, "INSPECT ROUTE  >", {
-        fontFamily: "monospace",
-        fontSize: "5px",
-        color: "#ffc857",
-      })
-      .setOrigin(1, 0)
+    this.objectiveText = new PixelText(this, 234, 13, "INSPECT ROUTE >", {
+      color: palette.warning,
+      align: "right",
+    })
       .setScrollFactor(0)
       .setDepth(101);
+
+    this.promptPanel = this.add
+      .rectangle(120, 122, 112, 11, palette.deepInk, 0.9)
+      .setScrollFactor(0)
+      .setDepth(98)
+      .setVisible(false);
+    this.interactionPrompt = new PixelText(this, 120, 122, "", {
+      color: 0xf4edcf,
+      align: "center",
+      verticalAlign: "middle",
+    })
+      .setScrollFactor(0)
+      .setDepth(99)
+      .setVisible(false);
 
     this.noticePanel = this.add
       .rectangle(120, 142, 228, 27, palette.deepInk, 0.92)
       .setScrollFactor(0)
       .setDepth(100)
       .setVisible(false);
-    this.noticeText = this.add
-      .text(120, 142, "", {
-        fontFamily: "monospace",
-        fontSize: "6px",
-        color: "#e9e4c8",
-        align: "center",
-        wordWrap: { width: 214 },
-      })
-      .setOrigin(0.5)
+    this.noticeText = new PixelText(this, 120, 142, "", {
+      color: 0xe9e4c8,
+      align: "center",
+      verticalAlign: "middle",
+      maxWidth: 214,
+      lineSpacing: 3,
+    })
       .setScrollFactor(0)
       .setDepth(101)
+      .setVisible(false);
+
+    this.pauseOverlay = this.add
+      .rectangle(120, 80, 240, 160, palette.deepInk, 0.88)
+      .setScrollFactor(0)
+      .setDepth(200)
+      .setVisible(false);
+    this.pauseText = new PixelText(
+      this,
+      120,
+      80,
+      "PAUSED\nP RESUME  R RESTART",
+      {
+        color: 0xf4edcf,
+        align: "center",
+        verticalAlign: "middle",
+        lineSpacing: 4,
+      })
+      .setScrollFactor(0)
+      .setDepth(201)
       .setVisible(false);
   }
 
@@ -491,11 +609,12 @@ export class GardenScene extends Phaser.Scene {
 
     if (time - this.lastGroundedAt < 105 && time - this.jumpQueuedAt < 125) {
       body.setVelocityY(-226);
+      this.jumpStartedAt = time;
       this.jumpQueuedAt = -1000;
       this.lastGroundedAt = -1000;
     }
 
-    if (!jumpHeld && body.velocity.y < -92) {
+    if (!jumpHeld && body.velocity.y < -92 && time - this.jumpStartedAt > 110) {
       body.setVelocityY(-92);
     }
 
@@ -523,6 +642,38 @@ export class GardenScene extends Phaser.Scene {
     this.companion.y = Phaser.Math.Linear(this.companion.y, targetY, 0.075);
   }
 
+  private updateCheckpoints(): void {
+    if (this.player.x > 430 && this.checkpointX < 430) {
+      this.checkpointX = 430;
+    }
+    if (this.player.x > 700 && this.checkpointX < 700) {
+      this.checkpointX = 700;
+    }
+  }
+
+  private collectRelic(
+    relic: RelicDefinition,
+    count: number,
+    total: number,
+  ): void {
+    this.relicLabel.setText(`RELICS ${count}/${total}`).setColor(relic.color);
+    this.companion.setTint(relic.color);
+    this.time.delayedCall(300, () => this.companion.clearTint());
+    const complete = count === total ? " SET COMPLETE." : "";
+    this.showNotice(`${relic.name}: ${relic.insight}${complete}`, "context", 4300);
+  }
+
+  private hitHazard(label: string): void {
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    this.player.setPosition(this.checkpointX, 116);
+    body.setAcceleration(0, 0);
+    body.setVelocity(0, 0);
+    this.lastGroundedAt = -1000;
+    this.jumpQueuedAt = -1000;
+    this.cameras.main.shake(180, 0.004);
+    this.showNotice(`${label}: ROUTE RESET TO LAST SAFE NODE.`, "warning", 3000);
+  }
+
   private updateRouteLights(time: number): void {
     for (let index = 0; index < this.routeLights.length; index += 1) {
       const light = this.routeLights[index];
@@ -542,7 +693,39 @@ export class GardenScene extends Phaser.Scene {
     this.openSpec.angle = 45 + Math.sin(time / 260) * 7;
   }
 
+  private updateInteractionPrompt(): void {
+    let prompt = "";
+    const nearRoute =
+      Phaser.Math.Distance.Between(this.player.x, this.player.y, 512, 112) < 62;
+    const nearFountain = this.player.x > 185 && this.player.x < 305;
+    const nearGate = this.player.x > GATE_X - 70;
+
+    if (this.chapterComplete) {
+      prompt = "ENTER RETURN TO MAP";
+    } else if (nearRoute) {
+      prompt =
+        this.questState === "rewriteRoute"
+          ? "E REWRITE ROUTE"
+          : "E INSPECT TERMINAL";
+    } else if (nearGate && this.questState !== "gateOpen") {
+      prompt = "E CHECK LOCKED GATE";
+    } else if (nearFountain) {
+      prompt =
+        this.questState === "findOpenSpec"
+          ? "E TAKE OPEN SPEC"
+          : "E INSPECT FOUNTAIN";
+    }
+
+    const visible = prompt.length > 0;
+    this.promptPanel.setVisible(visible);
+    this.interactionPrompt.setText(prompt).setVisible(visible);
+  }
+
   private handleInteraction(): void {
+    if (this.isPaused) {
+      return;
+    }
+
     if (Phaser.Math.Distance.Between(this.player.x, this.player.y, 512, 112) < 62) {
       this.inspectRoute();
       return;
@@ -570,7 +753,7 @@ export class GardenScene extends Phaser.Scene {
     if (this.questState === "inspectRoute") {
       this.questState = "findOpenSpec";
       this.openSpec.setVisible(true);
-      this.objectiveText.setText("FIND OPEN SPEC  <");
+      this.setObjective("FIND OPEN SPEC <");
       this.showNotice(
         "ROUTE REJECTED: DATA FORMAT NOT PORTABLE.",
         "warning",
@@ -605,7 +788,7 @@ export class GardenScene extends Phaser.Scene {
     if (this.questState === "findOpenSpec") {
       this.questState = "rewriteRoute";
       this.openSpec.setVisible(false);
-      this.objectiveText.setText("REWRITE ROUTE  >");
+      this.setObjective("REWRITE ROUTE >");
       this.showNotice(
         "OPEN SPEC ACQUIRED: PORTABLE BY DESIGN.",
         "context",
@@ -628,7 +811,7 @@ export class GardenScene extends Phaser.Scene {
 
   private beginRouteRewrite(): void {
     this.questState = "openingGate";
-    this.objectiveText.setText("WRITING OPEN FORMAT...");
+    this.setObjective("WRITING OPEN FORMAT...");
     this.showNotice("SAME DATA. NEW FORMAT. NEW ROUTE.", "context", 2800);
 
     for (const light of this.routeLights) {
@@ -641,7 +824,7 @@ export class GardenScene extends Phaser.Scene {
 
   private openGate(): void {
     this.questState = "gateOpen";
-    this.objectiveText.setText("LEAVE THE GARDEN  >");
+    this.setObjective("LEAVE THE GARDEN >");
 
     const body = this.gateCollider.body as Phaser.Physics.Arcade.StaticBody;
     body.enable = false;
@@ -670,7 +853,7 @@ export class GardenScene extends Phaser.Scene {
     }
 
     this.chapterComplete = true;
-    this.objectiveText.setText("CHAPTER 01 COMPLETE");
+    this.setObjective("ENTER OPEN MAP");
     this.showNotice(
       "THE DATA MOVED. THE WORLD DID NOT HAVE TO.",
       "context",
@@ -686,19 +869,66 @@ export class GardenScene extends Phaser.Scene {
     }
   }
 
+  private setObjective(objective: string): void {
+    this.objectiveText.setText(objective).setAlpha(1);
+    this.tweens.add({
+      targets: this.objectiveText,
+      alpha: 0.42,
+      duration: 110,
+      yoyo: true,
+    });
+  }
+
+  private togglePause(): void {
+    this.isPaused = !this.isPaused;
+    this.pauseOverlay.setVisible(this.isPaused);
+    this.pauseText.setVisible(this.isPaused);
+
+    if (this.isPaused) {
+      const body = this.player.body as Phaser.Physics.Arcade.Body;
+      body.setAccelerationX(0);
+      this.physics.world.pause();
+      this.time.paused = true;
+      this.tweens.pauseAll();
+      this.promptPanel.setVisible(false);
+      this.interactionPrompt.setVisible(false);
+    } else {
+      this.time.paused = false;
+      this.tweens.resumeAll();
+      this.physics.world.resume();
+    }
+  }
+
+  private restartChapter(): void {
+    if (this.isPaused) {
+      this.time.paused = false;
+      this.tweens.resumeAll();
+      this.physics.world.resume();
+      this.isPaused = false;
+    }
+    this.scene.restart();
+  }
+
+  private continueCampaign(): void {
+    if (!this.chapterComplete || this.isPaused) {
+      return;
+    }
+    this.scene.start("campaign", { completed: "toll-garden" });
+  }
+
   private showNotice(
     message: string,
     kind: NoticeKind,
     duration: number,
   ): void {
     const color = {
-      system: "#e9e4c8",
-      context: "#8fe0d5",
-      warning: "#ffc857",
+      system: 0xe9e4c8,
+      context: 0x8fe0d5,
+      warning: palette.warning,
     }[kind];
 
     this.noticeText.setText(message).setColor(color).setVisible(true);
     this.noticePanel.setVisible(true);
-    this.noticeUntil = this.time.now + duration;
+    this.noticeUntil = performance.now() + duration;
   }
 }
